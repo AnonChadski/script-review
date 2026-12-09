@@ -1,13 +1,3 @@
-"""Revmaxima script review page.
-
-A client opens https://<this app>.streamlit.app/?c=<key>. Per script: why we test it, the hooks and body to edit,
-a verdict and notes; Save draft and Send feedback at the bottom. Without a valid key the page shows nothing.
-
-The page reads and writes only the client_review/ folder of the data repository named in the app's secrets
-(GITHUB_REPO, GITHUB_TOKEN). It does nothing else.
-Local test: set CLIENT_REVIEW_LOCAL_REPO to a folder; the page then reads and writes files there.
-"""
-
 import base64
 import hmac
 import json
@@ -30,10 +20,7 @@ VERDICTS = {"good": "Good to go", "change": "Change it", "drop": "Don't make thi
 WHY = [("Angle", "angle"), ("Who it speaks to", "audience"), ("Our bet", "bet"), ("Why we think so", "evidence"),
        ("Test type", "test_type"), ("What we will learn", "learn")]
 NOTE_MAX, TEXT_MAX, HOOK_MAX = 10000, 6000, 600
-# No max_chars on the text boxes: Streamlit silently drops a paste that would go over it. We check the length instead.
 
-# Voice typing: the browser turns speech into text (Chrome, Edge, Safari). No key, no server of ours.
-# The button fills the text box right above it; Streamlit saves a text box when it loses focus.
 VOICE_HTML = """
 <style>
  body {margin: 0; font-family: "Source Sans Pro", "Source Sans 3", sans-serif;}
@@ -86,8 +73,6 @@ b.onclick = () => {
 """
 
 
-# ---------- repo access: only client_review/ ----------
-
 def _checked(path: str) -> str:
     parts = path.split("/")
     if parts[0] != "client_review" or not all(SAFE.fullmatch(p.removesuffix(".json")) for p in parts[1:]):
@@ -126,7 +111,6 @@ def read(path: str) -> dict | None:
 
 
 def listing(path: str) -> list[dict]:
-    """[{name, type}] of a folder."""
     path = _checked(path)
     if LOCAL:
         p = Path(LOCAL) / path
@@ -147,7 +131,7 @@ def write(path: str, obj: dict, message: str) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
         return
-    for _ in range(2):   # a job may have committed in between: fetch the newest sha once more
+    for _ in range(2):
         existing = requests.get(f"{API}/{path}", headers=HEADERS, timeout=20)
         body = {"message": message, "content": base64.b64encode(data).decode()}
         if existing.ok:
@@ -170,10 +154,7 @@ def packet(cid: str, bid: str, r: int) -> dict | None:
     return read(f"client_review/{cid}/{bid}/packet_r{r}.json")
 
 
-# ---------- small helpers ----------
-
 def md(text: str) -> str:
-    """Plain text for st.markdown: '$1,499 … $2,099' must not turn into maths."""
     return (text or "").replace("\\", "\\\\").replace("$", "\\$").replace("*", "\\*").replace("_", "\\_")
 
 
@@ -188,19 +169,15 @@ def rounds(files: list[str]) -> list[int]:
 
 
 def voice_button() -> None:
-    """🎤 Speak under the text box above it."""
     components.html(VOICE_HTML, height=36)
 
 
 def length_check(key: str, limit: int, what: str) -> bool:
-    """Shows an error under a text box that is too long. True when the length is OK."""
     n = len(st.session_state.get(key) or "")
     if n > limit:
         st.error(f"{what}: {n:,} characters. The limit is {limit:,}. Make the text shorter before you save or send.")
     return n <= limit
 
-
-# ---------- who is this? ----------
 
 key = st.query_params.get("c", "")
 clients = (read("client_review/clients.json") or {}).get("clients", {})
@@ -212,8 +189,6 @@ if cid is None:
     st.stop()
 client_name = clients[cid].get("name", cid.title())
 
-
-# ---------- which batch? ----------
 
 items = []
 for d in listing(f"client_review/{cid}"):
@@ -228,7 +203,6 @@ for d in listing(f"client_review/{cid}"):
     fb = read(f"client_review/{cid}/{d['name']}/feedback_r{r}.json") or {}
     state = "sent" if fb.get("status") == "sent" else "open"
     items.append({"id": d["name"], "r": r, "pk": pk, "fb": fb, "state": state})
-# Batches waiting for feedback first (oldest first), then the sent ones (newest first).
 items = sorted([x for x in items if x["state"] == "open"], key=lambda x: x["pk"]["shared_at"]) + sorted([x for x in items if x["state"] != "open"],
                                                             key=lambda x: x["pk"]["shared_at"], reverse=True)
 
@@ -279,8 +253,6 @@ def changes_box(sid: str) -> None:
             st.markdown(f"- We also made {n} small change{'s' if n > 1 else ''} of our own.")
 
 
-# ---------- already sent: read only ----------
-
 if fb.get("status") == "sent":
     st.success(f"Thank you{', ' + fb['name'] if fb.get('name') else ''}. We got your feedback on {when(fb.get('sent_at'))}. "
                "Revmaxima now works on it, and you get the next version or the videos.")
@@ -300,15 +272,13 @@ if fb.get("status") == "sent":
     st.stop()
 
 
-# ---------- open: edit, verdict, notes ----------
-
 def k_hook(sid, k): return f"{prefix}{sid}:h{k}"
 def k_body(sid): return f"{prefix}{sid}:body"
 def k_verdict(sid): return f"{prefix}{sid}:verdict"
 def k_notes(sid): return f"{prefix}{sid}:notes"
 
 
-if not st.session_state.get(f"{prefix}loaded"):   # first open in this browser: the saved draft, else our version
+if not st.session_state.get(f"{prefix}loaded"):
     draft = fb.get("scripts", {}) if fb.get("status") == "draft" else {}
     for p in pk["scripts"]:
         d = draft.get(p["id"], {})
@@ -365,7 +335,6 @@ for p in pk["scripts"]:
 
 
 def too_long() -> list[str]:
-    """Scripts with a text box over its limit."""
     out = []
     for p in pk["scripts"]:
         sid = p["id"]
